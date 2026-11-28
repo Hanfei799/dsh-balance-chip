@@ -132,9 +132,13 @@ window.__ModuleLoader__.load({
 
       const main = state.main.map((w) => money(w.amount, w.currency)).join(' \u00b7 ');
       const bonus = state.bonus.map((w) => money(w.amount, w.currency)).join(' \u00b7 ');
-      const walletLines = (state.wallets || []).map(
-        (w) => '\u00b7 ' + (w.currency === 'CNY' ? '\u00a5' : '$') + ' ' + money(w.amount, w.currency).replace(/^[\u00a5$]/, ''),
-      );
+      // Only list per-wallet lines when they carry information the total does
+      // not (several wallets). A single wallet is already the headline number.
+      const walletLines = (state.wallets || []).length > 1
+        ? (state.wallets || []).map(
+          (w) => '\u00b7 ' + (w.currency === 'CNY' ? '\u00a5' : '$') + ' ' + money(w.amount, w.currency).replace(/^[\u00a5$]/, ''),
+        )
+        : [];
       const bonusLines = (state.bonusAll || [])
         .filter((w) => Number(w.amount) > 0)
         .map((w) => '\u00b7 ' + (isZh() ? '赠送 ' : 'Bonus ') + money(w.amount, w.currency));
@@ -231,18 +235,16 @@ window.__ModuleLoader__.load({
             listeners.add(listener);
             reconcile();
 
-            // The built-in account plugin only pulls the balance right after a
-            // successful sign-in; on a plain restart `details` stays empty, so
-            // the chip would sit on "—" forever. Fetch once ourselves instead.
-            let boot = null;
-            if (!current || current.kind === 'loading' || current.kind === 'unavailable') {
-              boot = setTimeout(() => { fetchBalance(); }, 600);
-            }
+            // Fetch once on mount regardless of the cache: the snapshot may be
+            // arbitrarily old (the account plugin only pulls right after
+            // sign-in), and a fetched value carries the timestamp the tooltip
+            // shows. One request per page load.
+            const boot = setTimeout(() => { fetchBalance(); }, 600);
 
             return () => {
               listeners.delete(listener);
               if (timer.current) clearTimeout(timer.current);
-              if (boot) clearTimeout(boot);
+              clearTimeout(boot);
             };
           }, []);
 
