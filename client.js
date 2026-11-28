@@ -11,17 +11,12 @@ window.__ModuleLoader__.load({
       return String(raw).toLowerCase().indexOf('zh') === 0;
     };
 
-    /** Fallback when the snapshot carries no platform link. */
     const TOP_UP_FALLBACK = 'https://platform.deepseek.com/top_up';
-    /** How long a manually fetched balance outranks the cached snapshot. */
     const LIVE_TTL_MS = 10 * 60 * 1000;
-    /** Double-click window: a second click inside this cancels the refresh. */
     const DOUBLE_CLICK_MS = 260;
+    /** Mount-time fetch attempts; the account service may not be ready yet. */
+    const BOOT_DELAYS = [600, 2000, 4500, 9000];
 
-    /**
-     * Read the balance the built-in account plugin keeps in memory, unless this
-     * plugin fetched a fresher one on demand.
-     */
     function read(ctx, live) {
       let ui;
       try {
@@ -46,11 +41,7 @@ window.__ModuleLoader__.load({
         currency: w.currency === 'CNY' ? 'CNY' : (w.currency || 'CNY'),
       });
       const main = (balance.value || []).map(wallet);
-      const bonus = (balance.bonusWallets || [])
-        .filter((w) => Number(w.balance) > 0)
-        .map(wallet);
-      // Full detail for the tooltip: every wallet the API returned, so the
-      // number can be reconciled against the platform's own breakdown.
+      const bonus = (balance.bonusWallets || []).filter((w) => Number(w.balance) > 0).map(wallet);
       const wallets = (balance.value || []).map(wallet);
       const bonusAll = (balance.bonusWallets || []).map(wallet);
       const links = (view && view.links) || {};
@@ -60,7 +51,6 @@ window.__ModuleLoader__.load({
       return { kind: 'ready', main, bonus, wallets, bonusAll, topUpUrl, at: usableLive ? live.at : null };
     }
 
-    /** Money with at most two decimals (the API returns raw decimal strings). */
     function money(amount, currency) {
       const symbol = currency === 'CNY' ? '\u00a5' : '$';
       const value = Number(amount);
@@ -94,26 +84,18 @@ window.__ModuleLoader__.load({
         transition: 'background-color .12s, color .12s',
       },
       hover: { background: 'var(--dsw-alias-interactive-bg-hover)' },
-      amount: {
-        color: 'var(--dsw-alias-label-secondary)',
-        fontVariantNumeric: 'tabular-nums',
-      },
-      amountHover: {
-        color: 'var(--dsw-alias-label-primary)',
-        textDecoration: 'underline',
-        textUnderlineOffset: 2,
-      },
-      bonus: {
-        color: 'var(--dsw-alias-label-tertiary)',
-        fontVariantNumeric: 'tabular-nums',
-      },
+      amount: { color: 'var(--dsw-alias-label-secondary)', fontVariantNumeric: 'tabular-nums' },
+      amountHover: { color: 'var(--dsw-alias-label-primary)', textDecoration: 'underline', textUnderlineOffset: 2 },
+      bonus: { color: 'var(--dsw-alias-label-tertiary)', fontVariantNumeric: 'tabular-nums' },
       busy: { opacity: 0.55 },
+      warn: { color: 'var(--dsw-alias-state-error-primary)' },
       inert: { cursor: 'default' },
     };
 
     function BalanceChip(props) {
       const state = props.state;
       const busy = props.busy;
+      const error = props.error;
       const onActivate = props.onActivate;
       const [hover, setHover] = React.useState(false);
 
@@ -125,15 +107,16 @@ window.__ModuleLoader__.load({
       }
 
       if (state.kind === 'loading' || state.kind === 'unavailable') {
-        return h('span', { style: Object.assign({}, styles.root, styles.inert) },
-          h('span', null, isZh() ? '余额' : 'Balance'),
-          h('span', { style: styles.amount }, '\u2014'));
+        return h('span', {
+          style: Object.assign({}, styles.root, styles.inert),
+          title: error || '',
+        },
+        h('span', null, isZh() ? '余额' : 'Balance'),
+        h('span', { style: styles.amount }, '\u2014'));
       }
 
       const main = state.main.map((w) => money(w.amount, w.currency)).join(' \u00b7 ');
       const bonus = state.bonus.map((w) => money(w.amount, w.currency)).join(' \u00b7 ');
-      // Only list per-wallet lines when they carry information the total does
-      // not (several wallets). A single wallet is already the headline number.
       const walletLines = (state.wallets || []).length > 1
         ? (state.wallets || []).map(
           (w) => '\u00b7 ' + (w.currency === 'CNY' ? '\u00a5' : '$') + ' ' + money(w.amount, w.currency).replace(/^[\u00a5$]/, ''),
@@ -148,7 +131,8 @@ window.__ModuleLoader__.load({
         ...bonusLines,
         state.at
           ? (isZh() ? '更新于 ' : 'Fetched ') + new Date(state.at).toLocaleTimeString(isZh() ? 'zh-CN' : 'en-US', { hour: '2-digit', minute: '2-digit' })
-          : '',
+          : (isZh() ? '数据来自账户缓存' : 'from account cache'),
+        error ? (isZh() ? '刷新失败：' : 'Refresh failed: ') + error : '',
         isZh() ? '单击刷新 · 双击前往充值' : 'Click to refresh · double-click to top up',
       ].filter(Boolean).join('\n');
 
@@ -166,15 +150,17 @@ window.__ModuleLoader__.load({
       h('span', null, isZh() ? '余额' : 'Balance'),
       h('span', { style: hover ? Object.assign({}, styles.amount, styles.amountHover) : styles.amount }, main || '\u2014'),
       bonus ? h('span', { style: styles.bonus }, '+ ' + bonus) : null,
-      busy ? h('span', { style: styles.bonus }, '\u21bb') : null);
+      busy ? h('span', { style: styles.bonus }, '\u21bb') : null,
+      error && !busy ? h('span', { style: styles.warn }, '!') : null);
     }
 
     return {
       inject: ['slots', 'locale', 'remote.account'],
       apply(ctx) {
         const listeners = new Set();
-        let live = null;      // { balance, at } — fetched on demand
+        let live = null;
         let fetching = false;
+        let lastError = null;
         let current = read(ctx, live);
 
         const notify = () => { for (const listener of listeners) listener(); };
@@ -185,33 +171,47 @@ window.__ModuleLoader__.load({
           notify();
         };
 
-        /** Ask the account service for a fresh balance. */
+        /** Ask the account service for a fresh balance; records why it failed. */
         const fetchBalance = async () => {
           if (fetching) return false;
-          const ui = ctx.get('accountUi');
-          if (!ui || typeof ui.clientMetadata !== 'function') return false;
           fetching = true;
           notify();
           try {
+            const ui = ctx.get('accountUi');
+            if (!ui || typeof ui.clientMetadata !== 'function') {
+              throw new Error(isZh() ? 'accountUi 服务未就绪' : 'accountUi not ready');
+            }
             const locale = ctx.locale && ctx.locale.getSnapshot ? ctx.locale.getSnapshot().active : 'zh_CN';
             const meta = ui.clientMetadata(locale);
-            const result = await ctx.remote.account.getBalance(meta);
-            if (!result || !result.ok) throw new Error('balance request rejected');
+            const account = ctx.get('remote.account');
+            if (!account || typeof account.getBalance !== 'function') {
+              throw new Error(isZh() ? 'remote.account 服务不可用' : 'remote.account unavailable');
+            }
+            const result = await account.getBalance(meta);
+            if (!result || !result.ok) {
+              throw new Error(isZh() ? '请求被拒绝（' + (result && result.error && (result.error.code || result.error.message) || 'unknown') + '）'
+                : 'request rejected (' + (result && result.error && (result.error.code || result.error.message) || 'unknown') + ')');
+            }
             const value = result.value;
-            if (!value || value.status !== 'ready') throw new Error('balance unavailable');
+            if (!value || value.status !== 'ready') {
+              throw new Error(isZh() ? '余额状态非 ready（' + (value && value.status) + '）' : 'balance status ' + (value && value.status));
+            }
             live = { balance: value, at: Date.now() };
+            lastError = null;
             return true;
           } catch (error) {
+            lastError = String((error && error.message) || error);
+            try { console.warn('[balance-chip] refresh failed:', error); } catch (ignored) { /* no console */ }
             return false;
           } finally {
             fetching = false;
             reconcile();
+            notify();
           }
         };
 
         ctx.effect(() => {
           const dispose = ctx.on('account-ui/change', () => {
-            // The official plugin refreshed: its snapshot wins again.
             live = null;
             reconcile();
           });
@@ -229,22 +229,23 @@ window.__ModuleLoader__.load({
         function Host() {
           const [, force] = React.useState(0);
           const timer = React.useRef(null);
+          const retries = React.useRef([]);
 
           React.useEffect(() => {
             const listener = () => force((n) => n + 1);
             listeners.add(listener);
             reconcile();
 
-            // Fetch once on mount regardless of the cache: the snapshot may be
-            // arbitrarily old (the account plugin only pulls right after
-            // sign-in), and a fetched value carries the timestamp the tooltip
-            // shows. One request per page load.
-            const boot = setTimeout(() => { fetchBalance(); }, 600);
+            // The account plugin only pulls right after sign-in, so the cached
+            // value can be arbitrarily old. Retry a few times: the service may
+            // not be provided yet when the page mounts.
+            retries.current = BOOT_DELAYS.map((delay) => setTimeout(() => { fetchBalance(); }, delay));
 
             return () => {
               listeners.delete(listener);
               if (timer.current) clearTimeout(timer.current);
-              clearTimeout(boot);
+              for (const id of retries.current) clearTimeout(id);
+              retries.current = [];
             };
           }, []);
 
@@ -274,7 +275,7 @@ window.__ModuleLoader__.load({
             }, DOUBLE_CLICK_MS);
           };
 
-          return h(BalanceChip, { state: current, busy: fetching, onActivate });
+          return h(BalanceChip, { state: current, busy: fetching, error: lastError, onActivate });
         }
 
         ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
