@@ -1,6 +1,6 @@
 {
   "name": "@hanfei799/dsh-balance-chip",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "type": "module",
   "description": "Always-visible DeepSeek account balance chip for the DSH web composer; click to top up.",
   "license": "MIT",

@@ -1,8 +1,13 @@
-# dsh-balance-chip: a client-only bundle that renders the account balance
-# beside the composer. It contributes no Host service.
+# dsh-balance-chip — a client-first bundle that renders the account balance
+# beside the composer, plus a read-only config route the client fetches.
 #
 # The row name must equal the package name, including the npm scope, so that
 # the loader resolves the installed package.
 - insert:
     - id: balance-chip
       name: '@hanfei799/dsh-balance-chip'
+      # Optional overrides — uncomment and edit, then restart DSH.
+      # config:
+      #   refreshMinutes: 5    # 1-240; how long a fetched balance stays authoritative
+      #   clickAction: refresh # refresh | topup
+      #   showBonus: true      # show bonus wallets next to the balance

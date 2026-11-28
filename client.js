@@ -7,8 +7,14 @@ window.__ModuleLoader__.load({
     const h = React.createElement;
 
     const TOP_UP_FALLBACK = 'https://platform.deepseek.com/top_up';
+    /** Defaults; the Host publishes the row config over /api/balance-chip/config. */
+    const settings = {
+      refreshMinutes: 5,
+      clickAction: 'refresh',
+      showBonus: true,
+    };
     /** How long a fetched balance outranks the cached snapshot. */
-    const LIVE_TTL_MS = 5 * 60 * 1000;
+    const ttlMs = () => settings.refreshMinutes * 60 * 1000;
     /** Double-click window: a second click inside this opens the top-up page. */
     const DOUBLE_CLICK_MS = 260;
     /** Mount-time fetch attempts; the account service may not be ready yet. */
@@ -32,7 +38,7 @@ window.__ModuleLoader__.load({
       if (!view || view.status !== 'credential-stored') return { kind: 'signed-out' };
 
       const details = snap && snap.details;
-      const fresh = live && Date.now() - live.at < LIVE_TTL_MS;
+      const fresh = live && Date.now() - live.at < ttlMs();
       const balance = (fresh && live.balance) || (details && details.balance);
       if (!balance) return { kind: 'loading' };
       if (balance.status !== 'ready') return { kind: 'unavailable' };
@@ -42,9 +48,12 @@ window.__ModuleLoader__.load({
         currency: w.currency === 'CNY' ? 'CNY' : (w.currency || 'CNY'),
       });
       const main = (balance.value || []).map(wallet);
-      const bonus = (balance.bonusWallets || []).filter((w) => Number(w.balance) > 0).map(wallet);
+      const showBonus = settings.showBonus;
+      const bonus = showBonus
+        ? (balance.bonusWallets || []).filter((w) => Number(w.balance) > 0).map(wallet)
+        : [];
       const wallets = (balance.value || []).map(wallet);
-      const bonusAll = (balance.bonusWallets || []).map(wallet);
+      const bonusAll = showBonus ? (balance.bonusWallets || []).map(wallet) : [];
       const links = (view && view.links) || {};
       const topUpUrl = typeof links.topUpUrl === 'string' && links.topUpUrl.length > 0
         ? links.topUpUrl
@@ -184,6 +193,36 @@ window.__ModuleLoader__.load({
           notify();
         };
 
+        /**
+         * Pull the row config the Host publishes. Browser plugins cannot read
+         * their bundle row's `config`, so this route is the only way in; any
+         * failure keeps the built-in defaults.
+         */
+        const loadConfig = async () => {
+          try {
+            const response = await fetch('/api/balance-chip/config', {
+              headers: { accept: 'application/json' },
+              credentials: 'same-origin',
+              cache: 'no-store',
+            });
+            if (!response.ok) return;
+            const json = await response.json();
+            if (!json || typeof json !== 'object') return;
+            const minutes = Number(json.refreshMinutes);
+            if (Number.isFinite(minutes)) {
+              settings.refreshMinutes = Math.min(240, Math.max(1, Math.round(minutes)));
+            }
+            if (json.clickAction === 'refresh' || json.clickAction === 'topup') {
+              settings.clickAction = json.clickAction;
+            }
+            if (typeof json.showBonus === 'boolean') settings.showBonus = json.showBonus;
+            reconcile();
+            notify();
+          } catch (error) {
+            /* keep defaults */
+          }
+        };
+
         const fetchBalance = async () => {
           if (fetching) return false;
           fetching = true;
@@ -247,7 +286,7 @@ window.__ModuleLoader__.load({
         ctx.effect(() => {
           const timer = setInterval(() => {
             if (fetching) return;
-            if (!live || Date.now() - live.at >= LIVE_TTL_MS) {
+            if (!live || Date.now() - live.at >= ttlMs()) {
               const state = read(ctx, live);
               if (state.kind === 'ready' || state.kind === 'loading' || state.kind === 'unavailable') {
                 fetchBalance();
@@ -268,6 +307,7 @@ window.__ModuleLoader__.load({
             const listener = () => force((n) => n + 1);
             listeners.add(listener);
             reconcile();
+            loadConfig();
 
             retries.current = BOOT_DELAYS.map((delay) => setTimeout(() => {
               if (live) return;
@@ -293,6 +333,11 @@ window.__ModuleLoader__.load({
 
           const onActivate = (event) => {
             const count = event && event.detail ? event.detail : 1;
+            // clickAction: 'topup' makes a single click jump to the top-up page.
+            if (settings.clickAction === 'topup') {
+              openTopUp();
+              return;
+            }
             if (count > 1) {
               if (timer.current) {
                 clearTimeout(timer.current);
