@@ -21,6 +21,30 @@ const DEFAULTS = {
 
 const CONFIG_PATH = '/api/balance-chip/config';
 
+/** 127.0.0.0/8, ::1 and the IPv4-mapped form all count as loopback. */
+function isLoopbackAddress(address) {
+  if (typeof address !== 'string') return false;
+  const value = address.toLowerCase();
+  return value === '::1'
+    || value === '::ffff:127.0.0.1'
+    || value.startsWith('127.');
+}
+
+/**
+ * Plugin routes skip the kernel `/api` admission check, so this one carries its
+ * own fence: the peer must be loopback, and the Host header must name a loopback
+ * host (a rebinding page resolves its own name to 127.0.0.1 while sending that
+ * name as Host).
+ */
+function isLoopbackRequest(req) {
+  const socket = req.socket || req.connection;
+  if (!socket || !isLoopbackAddress(socket.remoteAddress)) return false;
+  const host = String(req.headers.host || '').toLowerCase();
+  if (!host) return false;
+  const name = host.startsWith('[') ? host.slice(0, host.indexOf(']') + 1) : host.split(':')[0];
+  return name === 'localhost' || name === '[::1]' || isLoopbackAddress(name);
+}
+
 function pick(value, allowed, fallback) {
   return allowed.includes(value) ? value : fallback;
 }
@@ -47,6 +71,11 @@ export function apply(ctx, config) {
       kind: 'exact',
       path: CONFIG_PATH,
       handler: (req, res) => {
+        if (!isLoopbackRequest(req)) {
+          res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' });
+          res.end('forbidden');
+          return;
+        }
         if (req.method !== 'GET' && req.method !== 'HEAD') {
           res.writeHead(405, { 'content-type': 'text/plain; charset=utf-8', allow: 'GET, HEAD' });
           res.end('method not allowed');
