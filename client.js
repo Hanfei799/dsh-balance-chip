@@ -49,11 +49,15 @@ window.__ModuleLoader__.load({
       const bonus = (balance.bonusWallets || [])
         .filter((w) => Number(w.balance) > 0)
         .map(wallet);
+      // Full detail for the tooltip: every wallet the API returned, so the
+      // number can be reconciled against the platform's own breakdown.
+      const wallets = (balance.value || []).map(wallet);
+      const bonusAll = (balance.bonusWallets || []).map(wallet);
       const links = (view && view.links) || {};
       const topUpUrl = typeof links.topUpUrl === 'string' && links.topUpUrl.length > 0
         ? links.topUpUrl
         : null;
-      return { kind: 'ready', main, bonus, topUpUrl, at: usableLive ? live.at : null };
+      return { kind: 'ready', main, bonus, wallets, bonusAll, topUpUrl, at: usableLive ? live.at : null };
     }
 
     /** Money with at most two decimals (the API returns raw decimal strings). */
@@ -128,9 +132,16 @@ window.__ModuleLoader__.load({
 
       const main = state.main.map((w) => money(w.amount, w.currency)).join(' \u00b7 ');
       const bonus = state.bonus.map((w) => money(w.amount, w.currency)).join(' \u00b7 ');
+      const walletLines = (state.wallets || []).map(
+        (w) => '\u00b7 ' + (w.currency === 'CNY' ? '\u00a5' : '$') + ' ' + money(w.amount, w.currency).replace(/^[\u00a5$]/, ''),
+      );
+      const bonusLines = (state.bonusAll || [])
+        .filter((w) => Number(w.amount) > 0)
+        .map((w) => '\u00b7 ' + (isZh() ? '赠送 ' : 'Bonus ') + money(w.amount, w.currency));
       const title = [
         (isZh() ? '账户余额：' : 'Balance: ') + (main || '\u2014'),
-        bonus ? (isZh() ? '赠送余额：' : 'Bonus: ') + bonus : '',
+        ...walletLines,
+        ...bonusLines,
         state.at
           ? (isZh() ? '更新于 ' : 'Fetched ') + new Date(state.at).toLocaleTimeString(isZh() ? 'zh-CN' : 'en-US', { hour: '2-digit', minute: '2-digit' })
           : '',
