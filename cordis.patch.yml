@@ -1,0 +1,5 @@
+# dsh-balance-chip: a client-only bundle that renders the account balance
+# beside the composer. It contributes no Host service.
+- insert:
+    - id: balance-chip
+      name: 'dsh-balance-chip'

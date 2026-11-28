@@ -1,0 +1,73 @@
+# dsh-balance-chip
+
+在 DeepSeek Harness 的输入框状态栏里常驻显示账户余额，点击直接打开充值页。
+
+一个纯客户端插件：不新增 Host 服务、不接触凭据，只读取官方账户插件已经维护的内存快照。
+
+## 效果
+
+状态栏里多出一段和原生状态项同样式的文字：
+
+```
+31 轮 239 步 · 175 tok/s   69.2M tok · 缓存命中 96%   余额 ¥12.47   ◐ 46%
+```
+
+- 悬停显示完整信息（余额 / 赠送余额 / 点击前往充值）
+- 点击打开充值页（优先使用账户快照里的 `topUpUrl`）
+- 金额固定两位小数，数字等宽不跳动
+- 未登录时显示灰色「未登录」，不可点击
+- 深浅色主题自动适配（全部使用 `--dsw-alias-*` 主题令牌）
+
+## 工作原理
+
+```js
+ctx.get('accountUi').getSnapshot()   // → { view, details: { balance } }
+```
+
+`accountUi` 由内置的 `@deepseek-ai/dsh-client-ui-settings-account` 提供。插件只读取它已经拉好的余额数据，并监听 `account-ui/change` 事件更新界面，另外每 60 秒兜底轮询一次。
+
+这样做的原因：
+
+- 复用官方插件的刷新节奏，不额外增加账户接口请求
+- 完全不触碰 token、cookie 或凭据文件
+- 官方账户插件未加载时自动降级（不渲染），不会报错
+
+## 安装
+
+要求 DSH 0.2.x（桌面端或 `dsh web`）。
+
+```bash
+# 从 GitHub 安装（需要本机有 git）
+dsh plugin --profile web add github:<Hanfei799>/dsh-balance-chip
+
+# 或使用本地 tarball
+dsh plugin --profile desktop add /absolute/path/dsh-balance-chip-1.2.0.tgz
+```
+
+`<profile>` 换成你实际使用的 profile。桌面端的 `desktop` profile 由 Electron 独占，请在应用内插件管理器里安装。
+
+安装后**刷新页面**（客户端 bundle 需要重新加载），或重启 DSH。
+
+## 自定义
+
+改 `client.js` 后重新打包安装：
+
+| 想改什么 | 位置 |
+| --- | --- |
+| 显示位置 | `apply()` 里 `order` 的值，或换 slot（如 `conversation.session.header.corner`） |
+| 刷新间隔 | `setInterval(publish, 60000)` |
+| 小数位 | `money()` 里的 `maximumFractionDigits` |
+| 去掉「余额」二字 | `BalanceChip` 里第一个 `span` |
+| 不显示赠送余额 | 删掉 `bonus` 那段 |
+
+## 卸载
+
+```bash
+dsh plugin --profile <profile> remove dsh-balance-chip
+```
+
+插件不写任何数据文件，卸载后不留残留。
+
+## License
+
+MIT

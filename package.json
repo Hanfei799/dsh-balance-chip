@@ -1,0 +1,46 @@
+{
+  "name": "dsh-balance-chip",
+  "version": "1.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Always-visible DeepSeek account balance chip for the DSH web composer; click to top up.",
+  "license": "MIT",
+  "author": "hanfe",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "balance",
+    "account"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Hanfei799/dsh-balance-chip.git"
+  },
+  "homepage": "https://github.com/Hanfei799/dsh-balance-chip#readme",
+  "bugs": {
+    "url": "https://github.com/Hanfei799/dsh-balance-chip/issues"
+  },
+  "engines": {
+    "dsh": ">=0.2.2-rc.1"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": ["@deepseek-ai/dsh-client-ui-conversation"]
+    }
+  }
+}
