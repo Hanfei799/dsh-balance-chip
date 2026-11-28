@@ -1,11 +1,10 @@
 {
-  "name": "dsh-balance-chip",
+  "name": "@hanfei799/dsh-balance-chip",
   "version": "1.2.0",
-  "private": true,
   "type": "module",
   "description": "Always-visible DeepSeek account balance chip for the DSH web composer; click to top up.",
   "license": "MIT",
-  "author": "hanfe",
+  "author": "Hanfei799",
   "keywords": [
     "dsh",
     "dsh-plugin",
@@ -23,6 +22,10 @@
   },
   "engines": {
     "dsh": ">=0.2.2-rc.1"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org"
   },
   "exports": {
     ".": "./index.js",

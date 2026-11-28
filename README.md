@@ -37,11 +37,14 @@ ctx.get('accountUi').getSnapshot()   // → { view, details: { balance } }
 要求 DSH 0.2.x（桌面端或 `dsh web`）。
 
 ```bash
+# npm（推荐）
+dsh plugin --profile web add @hanfei799/dsh-balance-chip
+
 # 从 GitHub 安装（需要本机有 git）
-dsh plugin --profile web add github:<Hanfei799>/dsh-balance-chip
+dsh plugin --profile web add github:Hanfei799/dsh-balance-chip
 
 # 或使用本地 tarball
-dsh plugin --profile desktop add /absolute/path/dsh-balance-chip-1.2.0.tgz
+dsh plugin --profile desktop add /absolute/path/hanfei799-dsh-balance-chip-1.2.0.tgz
 ```
 
 `<profile>` 换成你实际使用的 profile。桌面端的 `desktop` profile 由 Electron 独占，请在应用内插件管理器里安装。
@@ -63,7 +66,7 @@ dsh plugin --profile desktop add /absolute/path/dsh-balance-chip-1.2.0.tgz
 ## 卸载
 
 ```bash
-dsh plugin --profile <profile> remove dsh-balance-chip
+dsh plugin --profile <profile> remove @hanfei799/dsh-balance-chip
 ```
 
 插件不写任何数据文件，卸载后不留残留。

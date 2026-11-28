@@ -1,5 +1,8 @@
 # dsh-balance-chip: a client-only bundle that renders the account balance
 # beside the composer. It contributes no Host service.
+#
+# The row name must equal the package name, including the npm scope, so that
+# the loader resolves the installed package.
 - insert:
     - id: balance-chip
-      name: 'dsh-balance-chip'
+      name: '@hanfei799/dsh-balance-chip'
