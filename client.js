@@ -13,15 +13,16 @@ window.__ModuleLoader__.load({
 
     /** Fallback when the snapshot carries no platform link. */
     const TOP_UP_FALLBACK = 'https://platform.deepseek.com/top_up';
+    /** How long a manually fetched balance outranks the cached snapshot. */
+    const LIVE_TTL_MS = 10 * 60 * 1000;
+    /** Double-click window: a second click inside this cancels the refresh. */
+    const DOUBLE_CLICK_MS = 260;
 
     /**
-     * Read the balance the built-in account plugin already keeps in memory.
-     * `accountUi` is provided by @deepseek-ai/dsh-client-ui-settings-account:
-     * { getSnapshot(): { view, details } }. Reading it (instead of calling the
-     * account remote ourselves) reuses its refresh cadence and never touches
-     * credentials.
+     * Read the balance the built-in account plugin keeps in memory, unless this
+     * plugin fetched a fresher one on demand.
      */
-    function read(ctx) {
+    function read(ctx, live) {
       let ui;
       try {
         ui = ctx.get('accountUi');
@@ -35,7 +36,8 @@ window.__ModuleLoader__.load({
       if (!view || view.status !== 'credential-stored') return { kind: 'signed-out' };
 
       const details = snap && snap.details;
-      const balance = details && details.balance;
+      const usableLive = live && Date.now() - live.at < LIVE_TTL_MS ? live.balance : null;
+      const balance = usableLive || (details && details.balance);
       if (!balance) return { kind: 'loading' };
       if (balance.status !== 'ready') return { kind: 'unavailable' };
 
@@ -51,14 +53,10 @@ window.__ModuleLoader__.load({
       const topUpUrl = typeof links.topUpUrl === 'string' && links.topUpUrl.length > 0
         ? links.topUpUrl
         : null;
-      return { kind: 'ready', main, bonus, topUpUrl };
+      return { kind: 'ready', main, bonus, topUpUrl, at: usableLive ? live.at : null };
     }
 
-    /**
-     * Money with at most two decimals. The account API returns raw decimal
-     * strings (e.g. "12.4740995600000000"), so rounding here is what keeps the
-     * status bar readable.
-     */
+    /** Money with at most two decimals (the API returns raw decimal strings). */
     function money(amount, currency) {
       const symbol = currency === 'CNY' ? '\u00a5' : '$';
       const value = Number(amount);
@@ -73,7 +71,6 @@ window.__ModuleLoader__.load({
     }
 
     const styles = {
-      // Matches the surrounding composer status items: plain text, no chrome.
       root: {
         display: 'inline-flex',
         alignItems: 'center',
@@ -106,11 +103,14 @@ window.__ModuleLoader__.load({
         color: 'var(--dsw-alias-label-tertiary)',
         fontVariantNumeric: 'tabular-nums',
       },
+      busy: { opacity: 0.55 },
       inert: { cursor: 'default' },
     };
 
     function BalanceChip(props) {
       const state = props.state;
+      const busy = props.busy;
+      const onActivate = props.onActivate;
       const [hover, setHover] = React.useState(false);
 
       if (state.kind === 'idle') return null;
@@ -128,26 +128,21 @@ window.__ModuleLoader__.load({
 
       const main = state.main.map((w) => money(w.amount, w.currency)).join(' \u00b7 ');
       const bonus = state.bonus.map((w) => money(w.amount, w.currency)).join(' \u00b7 ');
-      const url = state.topUpUrl || TOP_UP_FALLBACK;
       const title = [
         (isZh() ? '账户余额：' : 'Balance: ') + (main || '\u2014'),
         bonus ? (isZh() ? '赠送余额：' : 'Bonus: ') + bonus : '',
-        isZh() ? '点击前往充值' : 'Click to top up',
+        state.at
+          ? (isZh() ? '更新于 ' : 'Fetched ') + new Date(state.at).toLocaleTimeString(isZh() ? 'zh-CN' : 'en-US', { hour: '2-digit', minute: '2-digit' })
+          : '',
+        isZh() ? '单击刷新 · 双击前往充值' : 'Click to refresh · double-click to top up',
       ].filter(Boolean).join('\n');
-
-      const open = () => {
-        try {
-          window.open(url, '_blank', 'noopener,noreferrer');
-        } catch (error) {
-          /* popup blocked or no handler: leave the chip inert */
-        }
-      };
 
       return h('button', {
         type: 'button',
-        style: hover ? Object.assign({}, styles.root, styles.hover) : styles.root,
+        style: Object.assign({}, styles.root, hover ? styles.hover : null, busy ? styles.busy : null),
         title,
-        onClick: open,
+        onMouseDown: (event) => { if (event.detail > 1) event.preventDefault(); },
+        onClick: onActivate,
         onMouseEnter: () => setHover(true),
         onMouseLeave: () => setHover(false),
         onFocus: () => setHover(true),
@@ -155,23 +150,56 @@ window.__ModuleLoader__.load({
       },
       h('span', null, isZh() ? '余额' : 'Balance'),
       h('span', { style: hover ? Object.assign({}, styles.amount, styles.amountHover) : styles.amount }, main || '\u2014'),
-      bonus ? h('span', { style: styles.bonus }, '+ ' + bonus) : null);
+      bonus ? h('span', { style: styles.bonus }, '+ ' + bonus) : null,
+      busy ? h('span', { style: styles.bonus }, '\u21bb') : null);
     }
 
     return {
-      inject: ['slots'],
+      inject: ['slots', 'locale', 'remote.account'],
       apply(ctx) {
         const listeners = new Set();
-        let current = read(ctx);
-        const publish = () => {
-          const next = read(ctx);
+        let live = null;      // { balance, at } — fetched on demand
+        let fetching = false;
+        let current = read(ctx, live);
+
+        const notify = () => { for (const listener of listeners) listener(); };
+        const reconcile = () => {
+          const next = read(ctx, live);
           if (JSON.stringify(next) === JSON.stringify(current)) return;
           current = next;
-          for (const listener of listeners) listener();
+          notify();
+        };
+
+        /** Ask the account service for a fresh balance. */
+        const fetchBalance = async () => {
+          if (fetching) return false;
+          const ui = ctx.get('accountUi');
+          if (!ui || typeof ui.clientMetadata !== 'function') return false;
+          fetching = true;
+          notify();
+          try {
+            const locale = ctx.locale && ctx.locale.getSnapshot ? ctx.locale.getSnapshot().active : 'zh_CN';
+            const meta = ui.clientMetadata(locale);
+            const result = await ctx.remote.account.getBalance(meta);
+            if (!result || !result.ok) throw new Error('balance request rejected');
+            const value = result.value;
+            if (!value || value.status !== 'ready') throw new Error('balance unavailable');
+            live = { balance: value, at: Date.now() };
+            return true;
+          } catch (error) {
+            return false;
+          } finally {
+            fetching = false;
+            reconcile();
+          }
         };
 
         ctx.effect(() => {
-          const dispose = ctx.on('account-ui/change', publish);
+          const dispose = ctx.on('account-ui/change', () => {
+            // The official plugin refreshed: its snapshot wins again.
+            live = null;
+            reconcile();
+          });
           return () => {
             if (typeof dispose === 'function') dispose();
             else if (dispose && typeof dispose.dispose === 'function') dispose.dispose();
@@ -179,19 +207,51 @@ window.__ModuleLoader__.load({
         }, 'balance-chip: account changes');
 
         ctx.effect(() => {
-          const timer = setInterval(publish, 60000);
+          const timer = setInterval(reconcile, 60000);
           return () => clearInterval(timer);
         }, 'balance-chip: refresh timer');
 
         function Host() {
           const [, force] = React.useState(0);
+          const timer = React.useRef(null);
+
           React.useEffect(() => {
             const listener = () => force((n) => n + 1);
             listeners.add(listener);
-            publish();
-            return () => { listeners.delete(listener); };
+            reconcile();
+            return () => {
+              listeners.delete(listener);
+              if (timer.current) clearTimeout(timer.current);
+            };
           }, []);
-          return h(BalanceChip, { state: current });
+
+          const openTopUp = () => {
+            const url = (current && current.topUpUrl) || TOP_UP_FALLBACK;
+            try {
+              window.open(url, '_blank', 'noopener,noreferrer');
+            } catch (error) {
+              /* popup blocked */
+            }
+          };
+
+          const onActivate = (event) => {
+            const count = event && event.detail ? event.detail : 1;
+            if (count > 1) {
+              if (timer.current) {
+                clearTimeout(timer.current);
+                timer.current = null;
+              }
+              openTopUp();
+              return;
+            }
+            if (timer.current) clearTimeout(timer.current);
+            timer.current = setTimeout(() => {
+              timer.current = null;
+              fetchBalance();
+            }, DOUBLE_CLICK_MS);
+          };
+
+          return h(BalanceChip, { state: current, busy: fetching, onActivate });
         }
 
         ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
