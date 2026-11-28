@@ -238,8 +238,12 @@ window.__ModuleLoader__.load({
 
             // The account plugin only pulls right after sign-in, so the cached
             // value can be arbitrarily old. Retry a few times: the service may
-            // not be provided yet when the page mounts.
-            retries.current = BOOT_DELAYS.map((delay) => setTimeout(() => { fetchBalance(); }, delay));
+            // not be provided yet when the page mounts. Once a fetch lands, the
+            // later attempts would be redundant requests, so they bail out.
+            retries.current = BOOT_DELAYS.map((delay) => setTimeout(() => {
+              if (live) return;
+              fetchBalance();
+            }, delay));
 
             return () => {
               listeners.delete(listener);
