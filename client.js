@@ -1,5 +1,7 @@
 window.__ModuleLoader__.load({
-  id: 'dsh-balance-chip',
+  // Must equal the package name exactly — the loader binds the browser factory
+  // to the bundle row by this id.
+  id: '@hanfei799/dsh-balance-chip',
   factory(require) {
     const React = require('react');
     const h = React.createElement;
