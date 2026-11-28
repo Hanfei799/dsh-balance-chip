@@ -219,9 +219,19 @@ window.__ModuleLoader__.load({
             const listener = () => force((n) => n + 1);
             listeners.add(listener);
             reconcile();
+
+            // The built-in account plugin only pulls the balance right after a
+            // successful sign-in; on a plain restart `details` stays empty, so
+            // the chip would sit on "—" forever. Fetch once ourselves instead.
+            let boot = null;
+            if (!current || current.kind === 'loading' || current.kind === 'unavailable') {
+              boot = setTimeout(() => { fetchBalance(); }, 600);
+            }
+
             return () => {
               listeners.delete(listener);
               if (timer.current) clearTimeout(timer.current);
+              if (boot) clearTimeout(boot);
             };
           }, []);
 
