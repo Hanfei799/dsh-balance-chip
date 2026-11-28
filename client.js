@@ -262,15 +262,22 @@ window.__ModuleLoader__.load({
           }
         };
 
-        // The official snapshot wins on sign-in/sign-out only. An ordinary
-        // account event must not throw away a balance we just fetched — the
-        // built-in plugin does not re-pull, so its copy is usually older.
+        // The official snapshot wins on sign-in/sign-out, and whenever it
+        // actually carries a balance: `refresh()` fetches profile and balance
+        // together, so its copy is fresher than ours right after (for example)
+        // returning from the top-up page. Only keep our fetched value while the
+        // official side has none to offer.
         ctx.effect(() => {
           const dispose = ctx.on('account-ui/change', () => {
             const ui = ctx.get('accountUi');
-            const view = ui && ui.getSnapshot && ui.getSnapshot().view;
+            const snap = ui && ui.getSnapshot ? ui.getSnapshot() : null;
+            const view = snap && snap.view;
+            const balance = snap && snap.details && snap.details.balance;
             if (!view || view.status !== 'credential-stored') {
               live = null;   // signed out: drop the fetched value
+              lastError = null;
+            } else if (balance && balance.status === 'ready') {
+              live = null;   // official just refreshed; its values are newer
               lastError = null;
             }
             reconcile();
