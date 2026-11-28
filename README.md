@@ -65,6 +65,29 @@ dsh plugin --profile desktop add /absolute/path/hanfei799-dsh-balance-chip-1.2.0
 | 去掉「余额」二字 | `BalanceChip` 里第一个 `span` |
 | 不显示赠送余额 | 删掉 `bonus` 那段 |
 
+## 配置
+
+在 profile 的 `cordis.patch.yml` 里给这一行加 `config`，然后重启 DSH：
+
+```yaml
+- id: balance-chip
+  name: '@hanfei799/dsh-balance-chip'
+  config:
+    refreshMinutes: 5      # 1–240，拉到的余额保持“权威”的时长
+    clickAction: refresh   # refresh | topup
+    showBonus: true        # 是否显示赠送余额
+```
+
+| 字段 | 默认 | 说明 |
+| --- | --- | --- |
+| `refreshMinutes` | `5` | 超过这个时长就重新拉一次，避免显示旧数字 |
+| `clickAction` | `refresh` | `refresh`：单击刷新、双击充值；`topup`：单击直接跳充值 |
+| `showBonus` | `true` | 关闭后不显示赠送余额那一行 |
+
+**为什么需要宿主半身**：浏览器插件读不到自己 bundle 行的 `config`。所以 `index.js` 注册了一个只读路由 `/api/balance-chip/config` 把解析后的配置发出去，`client.js` 启动时取一次。取不到就用上面的默认值。
+
+该接口只暴露这三个展示偏好，不含账号数据或凭据；但它**没有鉴权**（插件路由绕过内核 `/api` 的准入），只应绑定在本机回环地址上。
+
 ## 卸载
 
 ```bash
