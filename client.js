@@ -75,6 +75,11 @@ window.__ModuleLoader__.load({
     }
 
     const styles = {
+      icon: {
+        display: 'block',
+        flex: 'none',
+        color: 'var(--dsw-alias-label-tertiary)',
+      },
       root: {
         display: 'inline-flex',
         alignItems: 'center',
@@ -102,6 +107,25 @@ window.__ModuleLoader__.load({
       inert: { cursor: 'default' },
     };
 
+    /** Line icon matching the neighbouring composer status items (14px, stroke). */
+    function WalletIcon() {
+      return h('svg', {
+        width: 14,
+        height: 14,
+        viewBox: '0 0 16 16',
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.3,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        style: styles.icon,
+        'aria-hidden': true,
+      },
+      h('path', { d: 'M2 5.6A1.6 1.6 0 0 1 3.6 4h8.8A1.6 1.6 0 0 1 14 5.6v6.8a1.6 1.6 0 0 1-1.6 1.6H3.6A1.6 1.6 0 0 1 2 12.4z' }),
+      h('path', { d: 'M2 7.4h12' }),
+      h('path', { d: 'M10.6 10.4h1.6' }));
+    }
+
     function BalanceChip(props) {
       const state = props.state;
       const busy = props.busy;
@@ -114,6 +138,7 @@ window.__ModuleLoader__.load({
 
       if (state.kind === 'signed-out') {
         return h('span', { style: Object.assign({}, styles.root, styles.inert) },
+          h(WalletIcon),
           h('span', null, zh ? '未登录' : 'Signed out'));
       }
 
@@ -122,6 +147,7 @@ window.__ModuleLoader__.load({
           style: Object.assign({}, styles.root, styles.inert),
           title: error || '',
         },
+        h(WalletIcon),
         h('span', null, zh ? '余额' : 'Balance'),
         h('span', { style: styles.amount }, '\u2014'));
       }
@@ -156,6 +182,7 @@ window.__ModuleLoader__.load({
         onFocus: () => setHover(true),
         onBlur: () => setHover(false),
       },
+      h(WalletIcon),
       h('span', null, zh ? '余额' : 'Balance'),
       h('span', { style: hover ? Object.assign({}, styles.amount, styles.amountHover) : styles.amount }, main || '\u2014'),
       bonus ? h('span', { style: styles.bonus }, '+ ' + bonus) : null,
