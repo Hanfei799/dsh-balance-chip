@@ -6,16 +6,17 @@ window.__ModuleLoader__.load({
     const React = require('react');
     const h = React.createElement;
 
-    const isZh = () => {
-      const raw = (typeof navigator !== 'undefined' && navigator.language) || 'zh';
-      return String(raw).toLowerCase().indexOf('zh') === 0;
-    };
-
     const TOP_UP_FALLBACK = 'https://platform.deepseek.com/top_up';
-    const LIVE_TTL_MS = 10 * 60 * 1000;
+    /** How long a fetched balance outranks the cached snapshot. */
+    const LIVE_TTL_MS = 5 * 60 * 1000;
+    /** Double-click window: a second click inside this opens the top-up page. */
     const DOUBLE_CLICK_MS = 260;
     /** Mount-time fetch attempts; the account service may not be ready yet. */
     const BOOT_DELAYS = [600, 2000, 4500, 9000];
+    /** How often to re-check for an expired value. */
+    const CHECK_MS = 60000;
+
+    const CURRENCY_SYMBOL = { CNY: '\u00a5', USD: '$', EUR: '\u20ac', JPY: '\u00a5', GBP: '\u00a3' };
 
     function read(ctx, live) {
       let ui;
@@ -31,8 +32,8 @@ window.__ModuleLoader__.load({
       if (!view || view.status !== 'credential-stored') return { kind: 'signed-out' };
 
       const details = snap && snap.details;
-      const usableLive = live && Date.now() - live.at < LIVE_TTL_MS ? live.balance : null;
-      const balance = usableLive || (details && details.balance);
+      const fresh = live && Date.now() - live.at < LIVE_TTL_MS;
+      const balance = (fresh && live.balance) || (details && details.balance);
       if (!balance) return { kind: 'loading' };
       if (balance.status !== 'ready') return { kind: 'unavailable' };
 
@@ -48,20 +49,20 @@ window.__ModuleLoader__.load({
       const topUpUrl = typeof links.topUpUrl === 'string' && links.topUpUrl.length > 0
         ? links.topUpUrl
         : null;
-      return { kind: 'ready', main, bonus, wallets, bonusAll, topUpUrl, at: usableLive ? live.at : null };
+      return { kind: 'ready', main, bonus, wallets, bonusAll, topUpUrl, at: fresh ? live.at : null };
     }
 
-    function money(amount, currency) {
-      const symbol = currency === 'CNY' ? '\u00a5' : '$';
+    function money(amount, currency, zh) {
+      const symbol = CURRENCY_SYMBOL[currency];
       const value = Number(amount);
-      if (!Number.isFinite(value)) return symbol + amount;
+      if (!Number.isFinite(value)) return (symbol ? symbol : currency + ' ') + amount;
       const abs = Math.abs(value);
       const digits = abs > 0 && abs < 0.01 ? 4 : 2;
-      const text = value.toLocaleString(isZh() ? 'zh-CN' : 'en-US', {
+      const text = value.toLocaleString(zh ? 'zh-CN' : 'en-US', {
         minimumFractionDigits: digits,
         maximumFractionDigits: digits,
       });
-      return symbol + text;
+      return symbol ? symbol + text : currency + ' ' + text;
     }
 
     const styles = {
@@ -96,6 +97,7 @@ window.__ModuleLoader__.load({
       const state = props.state;
       const busy = props.busy;
       const error = props.error;
+      const zh = props.zh;
       const onActivate = props.onActivate;
       const [hover, setHover] = React.useState(false);
 
@@ -103,7 +105,7 @@ window.__ModuleLoader__.load({
 
       if (state.kind === 'signed-out') {
         return h('span', { style: Object.assign({}, styles.root, styles.inert) },
-          h('span', null, isZh() ? '未登录' : 'Signed out'));
+          h('span', null, zh ? '未登录' : 'Signed out'));
       }
 
       if (state.kind === 'loading' || state.kind === 'unavailable') {
@@ -111,29 +113,27 @@ window.__ModuleLoader__.load({
           style: Object.assign({}, styles.root, styles.inert),
           title: error || '',
         },
-        h('span', null, isZh() ? '余额' : 'Balance'),
+        h('span', null, zh ? '余额' : 'Balance'),
         h('span', { style: styles.amount }, '\u2014'));
       }
 
-      const main = state.main.map((w) => money(w.amount, w.currency)).join(' \u00b7 ');
-      const bonus = state.bonus.map((w) => money(w.amount, w.currency)).join(' \u00b7 ');
+      const main = state.main.map((w) => money(w.amount, w.currency, zh)).join(' \u00b7 ');
+      const bonus = state.bonus.map((w) => money(w.amount, w.currency, zh)).join(' \u00b7 ');
       const walletLines = (state.wallets || []).length > 1
-        ? (state.wallets || []).map(
-          (w) => '\u00b7 ' + (w.currency === 'CNY' ? '\u00a5' : '$') + ' ' + money(w.amount, w.currency).replace(/^[\u00a5$]/, ''),
-        )
+        ? (state.wallets || []).map((w) => '\u00b7 ' + money(w.amount, w.currency, zh))
         : [];
       const bonusLines = (state.bonusAll || [])
         .filter((w) => Number(w.amount) > 0)
-        .map((w) => '\u00b7 ' + (isZh() ? '赠送 ' : 'Bonus ') + money(w.amount, w.currency));
+        .map((w) => '\u00b7 ' + (zh ? '赠送 ' : 'Bonus ') + money(w.amount, w.currency, zh));
       const title = [
-        (isZh() ? '账户余额：' : 'Balance: ') + (main || '\u2014'),
+        (zh ? '账户余额：' : 'Balance: ') + (main || '\u2014'),
         ...walletLines,
         ...bonusLines,
         state.at
-          ? (isZh() ? '更新于 ' : 'Fetched ') + new Date(state.at).toLocaleTimeString(isZh() ? 'zh-CN' : 'en-US', { hour: '2-digit', minute: '2-digit' })
-          : (isZh() ? '数据来自账户缓存' : 'from account cache'),
-        error ? (isZh() ? '刷新失败：' : 'Refresh failed: ') + error : '',
-        isZh() ? '单击刷新 · 双击前往充值' : 'Click to refresh · double-click to top up',
+          ? (zh ? '更新于 ' : 'Fetched ') + new Date(state.at).toLocaleTimeString(zh ? 'zh-CN' : 'en-US', { hour: '2-digit', minute: '2-digit' })
+          : (zh ? '数据来自账户缓存' : 'from account cache'),
+        error ? (zh ? '刷新失败：' : 'Refresh failed: ') + error : '',
+        zh ? '单击刷新 · 双击前往充值' : 'Click to refresh · double-click to top up',
       ].filter(Boolean).join('\n');
 
       return h('button', {
@@ -147,7 +147,7 @@ window.__ModuleLoader__.load({
         onFocus: () => setHover(true),
         onBlur: () => setHover(false),
       },
-      h('span', null, isZh() ? '余额' : 'Balance'),
+      h('span', null, zh ? '余额' : 'Balance'),
       h('span', { style: hover ? Object.assign({}, styles.amount, styles.amountHover) : styles.amount }, main || '\u2014'),
       bonus ? h('span', { style: styles.bonus }, '+ ' + bonus) : null,
       busy ? h('span', { style: styles.bonus }, '\u21bb') : null,
@@ -163,6 +163,19 @@ window.__ModuleLoader__.load({
         let lastError = null;
         let current = read(ctx, live);
 
+        /** Interface language: DSH's own locale wins over the browser's. */
+        const prefersZh = () => {
+          try {
+            const snap = ctx.locale && ctx.locale.getSnapshot ? ctx.locale.getSnapshot() : null;
+            const active = snap && typeof snap.active === 'string' ? snap.active : '';
+            if (active) return /^zh/i.test(active);
+          } catch (error) {
+            /* fall through to the browser language */
+          }
+          const raw = (typeof navigator !== 'undefined' && navigator.language) || 'zh';
+          return /^zh/i.test(String(raw));
+        };
+
         const notify = () => { for (const listener of listeners) listener(); };
         const reconcile = () => {
           const next = read(ctx, live);
@@ -171,7 +184,6 @@ window.__ModuleLoader__.load({
           notify();
         };
 
-        /** Ask the account service for a fresh balance; records why it failed. */
         const fetchBalance = async () => {
           if (fetching) return false;
           fetching = true;
@@ -179,22 +191,23 @@ window.__ModuleLoader__.load({
           try {
             const ui = ctx.get('accountUi');
             if (!ui || typeof ui.clientMetadata !== 'function') {
-              throw new Error(isZh() ? 'accountUi 服务未就绪' : 'accountUi not ready');
+              throw new Error(prefersZh() ? 'accountUi 服务未就绪' : 'accountUi not ready');
             }
-            const locale = ctx.locale && ctx.locale.getSnapshot ? ctx.locale.getSnapshot().active : 'zh_CN';
+            const snap = ctx.locale && ctx.locale.getSnapshot ? ctx.locale.getSnapshot() : null;
+            const locale = snap && snap.active ? snap.active : 'zh_CN';
             const meta = ui.clientMetadata(locale);
             const account = ctx.get('remote.account');
             if (!account || typeof account.getBalance !== 'function') {
-              throw new Error(isZh() ? 'remote.account 服务不可用' : 'remote.account unavailable');
+              throw new Error(prefersZh() ? 'remote.account 服务不可用' : 'remote.account unavailable');
             }
             const result = await account.getBalance(meta);
             if (!result || !result.ok) {
-              throw new Error(isZh() ? '请求被拒绝（' + (result && result.error && (result.error.code || result.error.message) || 'unknown') + '）'
-                : 'request rejected (' + (result && result.error && (result.error.code || result.error.message) || 'unknown') + ')');
+              const detail = result && result.error && (result.error.code || result.error.message);
+              throw new Error((prefersZh() ? '请求被拒绝' : 'request rejected') + (detail ? '（' + detail + '）' : ''));
             }
             const value = result.value;
             if (!value || value.status !== 'ready') {
-              throw new Error(isZh() ? '余额状态非 ready（' + (value && value.status) + '）' : 'balance status ' + (value && value.status));
+              throw new Error((prefersZh() ? '余额状态非 ready' : 'balance status') + '（' + (value && value.status) + '）');
             }
             live = { balance: value, at: Date.now() };
             lastError = null;
@@ -210,9 +223,17 @@ window.__ModuleLoader__.load({
           }
         };
 
+        // The official snapshot wins on sign-in/sign-out only. An ordinary
+        // account event must not throw away a balance we just fetched — the
+        // built-in plugin does not re-pull, so its copy is usually older.
         ctx.effect(() => {
           const dispose = ctx.on('account-ui/change', () => {
-            live = null;
+            const ui = ctx.get('accountUi');
+            const view = ui && ui.getSnapshot && ui.getSnapshot().view;
+            if (!view || view.status !== 'credential-stored') {
+              live = null;   // signed out: drop the fetched value
+              lastError = null;
+            }
             reconcile();
           });
           return () => {
@@ -221,10 +242,22 @@ window.__ModuleLoader__.load({
           };
         }, 'balance-chip: account changes');
 
+        // Periodic check: an expired fetched value falls back to the cache, so
+        // refresh it instead of quietly showing a stale number.
         ctx.effect(() => {
-          const timer = setInterval(reconcile, 60000);
+          const timer = setInterval(() => {
+            if (fetching) return;
+            if (!live || Date.now() - live.at >= LIVE_TTL_MS) {
+              const state = read(ctx, live);
+              if (state.kind === 'ready' || state.kind === 'loading' || state.kind === 'unavailable') {
+                fetchBalance();
+                return;
+              }
+            }
+            reconcile();
+          }, CHECK_MS);
           return () => clearInterval(timer);
-        }, 'balance-chip: refresh timer');
+        }, 'balance-chip: expiry check');
 
         function Host() {
           const [, force] = React.useState(0);
@@ -236,10 +269,6 @@ window.__ModuleLoader__.load({
             listeners.add(listener);
             reconcile();
 
-            // The account plugin only pulls right after sign-in, so the cached
-            // value can be arbitrarily old. Retry a few times: the service may
-            // not be provided yet when the page mounts. Once a fetch lands, the
-            // later attempts would be redundant requests, so they bail out.
             retries.current = BOOT_DELAYS.map((delay) => setTimeout(() => {
               if (live) return;
               fetchBalance();
@@ -279,7 +308,7 @@ window.__ModuleLoader__.load({
             }, DOUBLE_CLICK_MS);
           };
 
-          return h(BalanceChip, { state: current, busy: fetching, error: lastError, onActivate });
+          return h(BalanceChip, { state: current, busy: fetching, error: lastError, zh: prefersZh(), onActivate });
         }
 
         ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
